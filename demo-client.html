@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>EchoNotify Demo Client</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; }
+    button { margin-right: 8px; padding: 8px 12px; }
+    #log { margin-top: 16px; white-space: pre-wrap; border: 1px solid #ddd; padding: 12px; min-height: 220px; }
+  </style>
+</head>
+<body>
+  <h1>EchoNotify Demo Client</h1>
+  <label>User ID: <input id="userId" value="user-42" /></label>
+  <button onclick="connect()">Connect</button>
+  <button onclick="disconnectSocket()">Disconnect</button>
+  <button onclick="fetchUnread()">Fetch Unread</button>
+  <div id="log"></div>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script>
+    let socket;
+
+    function log(message) {
+      document.getElementById("log").textContent += `${new Date().toISOString()}  ${message}\n`;
+    }
+
+    function connect() {
+      const userId = document.getElementById("userId").value;
+      socket = io("http://localhost:3001", { auth: { userId } });
+
+      socket.on("connect", () => log(`connected as ${userId} (${socket.id})`));
+      socket.on("disconnect", () => log("socket disconnected"));
+
+      socket.on("notification", (notification, ack) => {
+        log(`received notification: ${JSON.stringify(notification)}`);
+        ack({ received: true });
+      });
+    }
+
+    function disconnectSocket() {
+      if (socket) socket.disconnect();
+    }
+
+    async function fetchUnread() {
+      const userId = document.getElementById("userId").value;
+      const res = await fetch(`http://localhost:3001/users/${userId}/notifications?status=UNREAD`);
+      const data = await res.json();
+      log(`unread notifications: ${JSON.stringify(data)}`);
+    }
+  </script>
+</body>
+</html>

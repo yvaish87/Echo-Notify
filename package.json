@@ -1,0 +1,13 @@
+{
+  "name": "echonotify-portfolio",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "services/*"
+  ],
+  "scripts": {
+    "build": "npm run build -ws",
+    "dev": "echo Use docker compose up --build",
+    "start": "npm run start -ws"
+  }
+}

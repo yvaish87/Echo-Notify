@@ -1,0 +1,117 @@
+version: "3.9"
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.3
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.3
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.3
+    depends_on:
+      - kafka
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "
+      cub kafka-ready -b kafka:29092 1 20 &&
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic notifications --partitions 6 --replication-factor 1 &&
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic failed-notifications --partitions 3 --replication-factor 1
+      "
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: echonotify
+      POSTGRES_USER: echo
+      POSTGRES_PASSWORD: echo
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  producer-service:
+    build:
+      context: .
+      dockerfile: services/producer-service/Dockerfile
+    depends_on:
+      - kafka
+      - kafka-init
+    environment:
+      PORT: 3000
+      LOG_LEVEL: info
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: producer-service
+      NOTIFICATIONS_TOPIC: notifications
+    ports:
+      - "3000:3000"
+
+  websocket-gateway:
+    build:
+      context: .
+      dockerfile: services/websocket-gateway/Dockerfile
+    depends_on:
+      - postgres
+    environment:
+      PORT: 3001
+      LOG_LEVEL: info
+      DATABASE_URL: postgresql://echo:echo@postgres:5432/echonotify
+      DELIVERY_ACK_TIMEOUT_MS: 3000
+      INTERNAL_API_KEY: super-secret-key
+    ports:
+      - "3001:3001"
+
+  consumer-service:
+    build:
+      context: .
+      dockerfile: services/consumer-service/Dockerfile
+    depends_on:
+      - kafka
+      - kafka-init
+      - postgres
+      - websocket-gateway
+    environment:
+      PORT: 3002
+      LOG_LEVEL: info
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_CLIENT_ID: consumer-service
+      KAFKA_CONSUMER_GROUP: notification-consumers
+      NOTIFICATIONS_TOPIC: notifications
+      FAILED_NOTIFICATIONS_TOPIC: failed-notifications
+      DATABASE_URL: postgresql://echo:echo@postgres:5432/echonotify
+      WEBSOCKET_GATEWAY_URL: http://websocket-gateway:3001
+      INTERNAL_API_KEY: super-secret-key
+      MAX_DELIVERY_ATTEMPTS: 3
+    ports:
+      - "3002:3002"
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    ports:
+      - "8080:8080"
